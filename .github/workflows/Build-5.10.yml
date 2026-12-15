@@ -11,6 +11,7 @@ on:
         options:
           - main
           - staging
+          - lz4kd
 
       build_type:
         description: "Build variant"

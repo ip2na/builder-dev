@@ -1,0 +1,89 @@
+name: Build moon
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ARCH: arm64
+      CROSS_COMPILE: aarch64-linux-gnu-
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ip2na/android_kernel_xiaomi_moon
+          ref: moon-u-oss
+          path: kernel
+
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev cpio kmod gcc-aarch64-linux-gnu
+
+      - name: Toolchain dan modul vendor
+        run: |
+          mkdir clang
+          curl -fL https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz | tar xz -C clang
+          echo "$PWD/clang/bin" >> "$GITHUB_PATH"
+          git clone --depth=1 -b moon-u-oss https://github.com/MiCode/MTK_kernel_modules.git mtk-modules
+
+      - name: Image dan modul in-tree
+        working-directory: kernel
+        run: |
+          M="make O=$GITHUB_WORKSPACE/out LLVM=1 LLVM_IAS=1"
+          mkdir -p ../out ../logs
+          scripts/kconfig/merge_config.sh -m -O ../out \
+            arch/arm64/configs/gki_defconfig arch/arm64/configs/moon_gki.fragment
+          scripts/config --file ../out/.config -d LTO_CLANG_FULL -e LTO_CLANG_THIN
+          $M olddefconfig
+          set -o pipefail
+          $M -j$(nproc) Image.gz modules dtbs 2>&1 | tee ../logs/kernel.log
+
+      - name: Modul eksternal
+        env:
+          MTK_ANDROID_EMI: "y"
+          MTK_ANDROID_WMT: "y"
+          WIFI_IP_SET: "1"
+          WLAN_CHIP_ID: "6768"
+          MTK_COMBO_CHIP: CONNAC
+          CONFIG_MTK_COMBO_WIFI_HIF: axi
+          MTK_WLAN_SERVICE: "yes"
+          BT_PLATFORM: connac1x
+        run: |
+          symvers=""
+          for d in connectivity/common connectivity/wlan/adaptor connectivity/wlan/core/gen4m \
+                   connectivity/bt/mt66xx/wmt connectivity/gps/gps_stp connectivity/fmradio \
+                   gpu fpsgo_cus met_drv_v3 udc; do
+            src="$GITHUB_WORKSPACE/mtk-modules/$d"
+            log="logs/$(echo $d | tr / _).log"
+            case $d in
+              */adaptor) name=wmt_chrdev_wifi ;;
+              */gen4m)   name=wlan_drv_gen4m_6768 ;;
+              *)         name= ;;
+            esac
+            if make -C kernel O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1 -j$(nproc) \
+                 M="$src" MODULE_NAME="$name" KBUILD_EXTRA_SYMBOLS="$symvers" modules > "$log" 2>&1; then
+              echo "OK    $d" | tee -a logs/summary.txt
+              symvers="$symvers $src/Module.symvers"
+            else
+              echo "GAGAL $d" | tee -a logs/summary.txt
+            fi
+          done
+
+      - name: Daftar modul
+        if: always()
+        run: |
+          find out mtk-modules -name '*.ko' -exec basename {} .ko \; | sort -u > logs/built.txt || true
+          wc -l logs/built.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moon-build
+          path: |
+            logs/
+            out/.config
+            out/arch/arm64/boot/Image.gz
+            out/**/*.ko
+            mtk-modules/**/*.ko

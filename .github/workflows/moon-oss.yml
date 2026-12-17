@@ -63,7 +63,7 @@ jobs:
               *)         name= ;;
             esac
             if make -C kernel O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1 -j$(nproc) \
-                 M="$src" MODULE_NAME="$name" KBUILD_EXTRA_SYMBOLS="$symvers" modules > "$log" 2>&1; then
+                 M="$src" ${name:+MODULE_NAME=$name} KBUILD_EXTRA_SYMBOLS="$symvers" modules > "$log" 2>&1; then
               echo "OK    $d" | tee -a logs/summary.txt
               symvers="$symvers $src/Module.symvers"
             else
@@ -92,3 +92,9 @@ jobs:
         with:
           name: moon-build
           path: dist/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moon-logs
+          path: logs/

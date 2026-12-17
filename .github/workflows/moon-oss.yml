@@ -61,6 +61,7 @@ jobs:
             log="logs/$(echo $d | tr / _).log"
             case $d in
               */adaptor) name=wmt_chrdev_wifi ;;
+              */fmradio) name=fmradio_drv_mt6631 ;;
               *)         name= ;;
             esac
             extra=

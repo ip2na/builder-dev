@@ -52,18 +52,23 @@ jobs:
           BT_PLATFORM: connac1x
         run: |
           symvers=""
-          for d in connectivity/common connectivity/wlan/adaptor connectivity/wlan/core/gen4m \
+          mali=gpu/mt6768/mali_valhall/mali-r32p1/drivers
+          for d in connectivity/common connectivity/wlan/adaptor \
                    connectivity/bt/mt66xx/wmt connectivity/gps/gps_stp connectivity/fmradio \
-                   gpu fpsgo_cus met_drv_v3 udc; do
+                   $mali/base/arm/memory_group_manager $mali/base/arm/protected_memory_allocator \
+                   $mali/gpu/arm/midgard fpsgo_cus met_drv_v3 udc; do
             src="$GITHUB_WORKSPACE/vendor/mediatek/kernel_modules/$d"
             log="logs/$(echo $d | tr / _).log"
             case $d in
               */adaptor) name=wmt_chrdev_wifi ;;
-              */gen4m)   name=wlan_drv_gen4m_6768 ;;
               *)         name= ;;
             esac
+            extra=
+            case $d in
+              gpu/*) extra="MTK_PLATFORM_VERSION=mt6768 LOCAL_MTK_GPU_VERSION=mali_valhall_r32p1_mt6768 BUILD_RULE=OOT CONFIG_MALI_MEMORY_GROUP_MANAGER=y CONFIG_MALI_PROTECTED_MEMORY_ALLOCATOR=y KERNEL_SRC=$GITHUB_WORKSPACE/kernel" ;;
+            esac
             if make -C kernel O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1 -j$(nproc) \
-                 M="$src" ${name:+MODULE_NAME=$name} AUTOCONF_H="$GITHUB_WORKSPACE/out/include/generated/autoconf.h" KBUILD_EXTRA_SYMBOLS="$symvers" modules > "$log" 2>&1; then
+                 M="$src" ${name:+MODULE_NAME=$name} AUTOCONF_H="$GITHUB_WORKSPACE/out/include/generated/autoconf.h" $extra KBUILD_EXTRA_SYMBOLS="$symvers" modules > "$log" 2>&1; then
               echo "OK    $d" | tee -a logs/summary.txt
               symvers="$symvers $src/Module.symvers"
             else

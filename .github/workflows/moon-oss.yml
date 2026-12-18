@@ -88,6 +88,8 @@ jobs:
         if: always()
         run: |
           mkdir -p dist/ko
+          cp out/Module.symvers logs/ || true
+          cp out/include/config/kernel.release logs/ || true
           cp -r logs dist/
           cp out/.config dist/config || true
           cp out/arch/arm64/boot/Image.gz dist/ || true

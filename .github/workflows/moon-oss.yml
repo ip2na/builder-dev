@@ -78,6 +78,14 @@ jobs:
             fi
           done
 
+      - name: Paket AnyKernel3
+        run: |
+          rel=$(cat out/include/config/kernel.release)
+          git clone --depth=1 -b moon-oss https://github.com/ip2na/Anykernel3.git ak3
+          cp out/arch/arm64/boot/Image ak3/
+          cd ak3
+          zip -r9 "../MoonOSS-${rel}.zip" . --exclude '*.git*' --exclude '*.github*'
+
       - name: Daftar modul
         if: always()
         run: |
@@ -106,3 +114,8 @@ jobs:
         with:
           name: moon-logs
           path: logs/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moon-zip
+          path: MoonOSS-*.zip

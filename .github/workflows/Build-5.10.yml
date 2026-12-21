@@ -6,12 +6,11 @@ on:
       branch:
         description: "Kernel source branch"
         required: true
-        default: main
+        default: staging
         type: choice
         options:
           - main
           - staging
-          - lz4kd
 
       build_type:
         description: "Build variant"
@@ -27,7 +26,7 @@ on:
       clang:
         description: "Clang toolchain"
         required: true
-        default: llvm
+        default: aosp
         type: choice
         options:
           - greenforce

@@ -99,7 +99,7 @@ jobs:
             echo "KERNEL_VER=$(sed -n 's/.*"\(.*\)".*/\1/p' out/include/generated/utsrelease.h)"
             echo "COMPILER=$(clang --version | sed -n 1p)"
             echo "BUILD_DATE=$(TZ=Asia/Jakarta date '+%d/%m/%Y %H:%M WIB')"
-            echo "MODULES=$(find out -name '*.ko' | wc -l)"
+            echo "MODULES=$(find out kernel/vendor -name '*.ko' | wc -l)"
           } >> "$GITHUB_ENV"
 
       - name: Package zip
@@ -117,7 +117,7 @@ jobs:
           mkdir -p dist
           cp out/Module.symvers out/include/config/kernel.release dist/ || true
           cp out/.config dist/config || true
-          find out -name '*.ko' -exec basename {} .ko \; | sort -u > dist/built.txt || true
+          find out kernel/vendor -name '*.ko' -exec basename {} .ko \; | sort -u > dist/built.txt || true
           cp -r logs dist/
           cp ak3/"$ZIP_NAME" dist/ || true
 

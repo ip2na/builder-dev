@@ -26,7 +26,6 @@ jobs:
           mkdir clang
           curl -fL https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz | tar xz -C clang
           echo "$PWD/clang/bin" >> "$GITHUB_PATH"
-          git clone --depth=1 -b moon-u-oss https://github.com/MiCode/MTK_kernel_modules.git vendor/mediatek/kernel_modules
 
       - name: Image dan modul in-tree
         working-directory: kernel
@@ -57,7 +56,7 @@ jobs:
                    connectivity/bt/mt66xx/wmt connectivity/gps/gps_stp connectivity/fmradio \
                    $mali/base/arm/memory_group_manager $mali/base/arm/protected_memory_allocator \
                    $mali/gpu/arm/midgard fpsgo_cus met_drv_v3 udc; do
-            src="$GITHUB_WORKSPACE/vendor/mediatek/kernel_modules/$d"
+            src="$GITHUB_WORKSPACE/kernel/vendor/mediatek/kernel_modules/$d"
             log="logs/$(echo $d | tr / _).log"
             case $d in
               */adaptor) name=wmt_chrdev_wifi ;;
@@ -69,7 +68,7 @@ jobs:
               gpu/*) extra="MTK_PLATFORM_VERSION=mt6768 LOCAL_MTK_GPU_VERSION=mali_valhall_r32p1_mt6768 BUILD_RULE=OOT CONFIG_MALI_MEMORY_GROUP_MANAGER=y CONFIG_MALI_PROTECTED_MEMORY_ALLOCATOR=y KERNEL_SRC=$GITHUB_WORKSPACE/kernel" ;;
             esac
             if make -C kernel O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1 -j$(nproc) \
-                 M="$src" ${name:+MODULE_NAME=$name} AUTOCONF_H="$GITHUB_WORKSPACE/out/include/generated/autoconf.h" $extra KBUILD_EXTRA_SYMBOLS="$symvers" modules > "$log" 2>&1; then
+                 TOP="$GITHUB_WORKSPACE/kernel" M="$src" ${name:+MODULE_NAME=$name} AUTOCONF_H="$GITHUB_WORKSPACE/out/include/generated/autoconf.h" $extra KBUILD_EXTRA_SYMBOLS="$symvers" modules > "$log" 2>&1; then
               echo "OK    $d" | tee -a logs/summary.txt
               symvers="$symvers $src/Module.symvers"
             else
@@ -89,7 +88,7 @@ jobs:
       - name: Daftar modul
         if: always()
         run: |
-          find out vendor -name '*.ko' -exec basename {} .ko \; | sort -u > logs/built.txt || true
+          find out kernel/vendor -name '*.ko' -exec basename {} .ko \; | sort -u > logs/built.txt || true
           wc -l logs/built.txt
 
       - name: Kumpulkan hasil
@@ -101,7 +100,7 @@ jobs:
           cp -r logs dist/
           cp out/.config dist/config || true
           cp out/arch/arm64/boot/Image.gz dist/ || true
-          find out vendor -type f -name '*.ko' -exec cp {} dist/ko/ \;
+          find out kernel/vendor -type f -name '*.ko' -exec cp {} dist/ko/ \;
 
       - uses: actions/upload-artifact@v4
         if: always()

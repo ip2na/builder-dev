@@ -1,0 +1,188 @@
+name: Build Moon OSS
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Kernel source branch"
+        required: true
+        default: moon-u-oss
+        type: string
+
+      publish:
+        description: "Publish release and notify Telegram"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RELEASE_REPO: AnyaKernel/Kernel-Release
+  KERNEL_REPO: ip2na/android_kernel_xiaomi_moon
+  AK3_BRANCH: moon-oss
+  CLANG_DIR: clang-r416183b
+  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz
+  ZIP_NAME: AnyaKernel-OSS-Moon.zip
+
+jobs:
+  build:
+    name: Build [Redmi 13 moon]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    env:
+      BRANCH: ${{ inputs.branch }}
+      ARCH: arm64
+      CROSS_COMPILE: aarch64-linux-gnu-
+      KBUILD_BUILD_USER: builder-dev
+      KBUILD_BUILD_HOST: anyaprjkt
+
+    steps:
+      - name: Checkout kernel
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPO }}
+          ref: ${{ inputs.branch }}
+          path: kernel
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev cpio zip kmod \
+            gcc-aarch64-linux-gnu
+
+      - name: Restore clang cache
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/${{ env.CLANG_DIR }}
+          key: ${{ env.CLANG_DIR }}
+
+      - name: Fetch clang
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$CLANG_DIR"
+          curl -fL "$CLANG_URL" | tar xz -C "$CLANG_DIR"
+
+      - name: Export clang path
+        run: echo "$PWD/$CLANG_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Build kernel
+        run: |
+          export TZ="Asia/Jakarta"
+          mkdir -p out logs
+          cd kernel
+
+          args=(O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1)
+
+          scripts/kconfig/merge_config.sh -m -O ../out \
+            arch/arm64/configs/gki_defconfig \
+            arch/arm64/configs/moon_gki.fragment
+          scripts/config --file ../out/.config -d LTO_CLANG_FULL -e LTO_CLANG_THIN
+          make "${args[@]}" olddefconfig
+          make "${args[@]}" -j"$(nproc)" Image.gz modules dtbs 2>&1 | tee ../logs/kernel.log
+
+      - name: Build vendor modules
+        run: kernel/vendor/mediatek/build-modules.sh out logs
+
+      - name: Collect build info
+        run: |
+          {
+            echo "GIT_COMMIT=$(git -C kernel log -1 --pretty=format:'%s (%an)')"
+            echo "KERNEL_VER=$(sed -n 's/.*"\(.*\)".*/\1/p' out/include/generated/utsrelease.h)"
+            echo "COMPILER=$(clang --version | sed -n 1p)"
+            echo "BUILD_DATE=$(TZ=Asia/Jakarta date '+%d/%m/%Y %H:%M WIB')"
+            echo "MODULES=$(find out -name '*.ko' | wc -l)"
+          } >> "$GITHUB_ENV"
+
+      - name: Package zip
+        env:
+          AK3_REPO: ${{ secrets.AK3_REPO }}
+        run: |
+          git clone --depth=1 -b "$AK3_BRANCH" "$AK3_REPO" ak3
+          cp out/arch/arm64/boot/Image ak3/
+          cd ak3
+          zip -r9 "$ZIP_NAME" . --exclude '*.git*' --exclude '*.github*'
+
+      - name: Upload build files
+        if: always()
+        run: |
+          mkdir -p dist
+          cp out/Module.symvers out/include/config/kernel.release dist/ || true
+          cp out/.config dist/config || true
+          find out -name '*.ko' -exec basename {} .ko \; | sort -u > dist/built.txt || true
+          cp -r logs dist/
+          cp ak3/"$ZIP_NAME" dist/ || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moon-build
+          path: dist/
+          include-hidden-files: true
+
+      - name: Publish release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          RELEASE_TAG="AnyaKernel-OSS-Moon-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ID}"
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+
+          {
+            echo "## AnyaKernel-OSS | Redmi 13 (moon)"
+            echo
+            echo "> Experimental. Uses the stock vendor modules, back up boot and vendor_boot before flashing."
+            echo
+            echo "**Branch:** \`$BRANCH\`"
+            echo "**Linux version:** \`$KERNEL_VER\`"
+            echo "**Build date:** \`$BUILD_DATE\`"
+            echo "**Latest commit:** $GIT_COMMIT"
+            echo "**Compiler:** $COMPILER"
+            echo
+            echo "---"
+            echo "#AnyakernelOSS #moon #gki-5.10"
+          } > notes.md
+
+          gh release create "$RELEASE_TAG" "ak3/$ZIP_NAME" \
+            --repo "$RELEASE_REPO" \
+            --title "AnyaKernel-OSS | Redmi 13 (moon) | GKI 5.10 | $BUILD_DATE" \
+            --notes-file notes.md \
+            --latest=false
+
+      - name: Notify Telegram
+        if: inputs.publish
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          esc() {
+            printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+          }
+
+          url="https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG}"
+
+          msg="$(
+            printf '<b>AnyaKernel-OSS — Redmi 13 (moon)</b>\n'
+            printf '🌱 <b>Branch:</b> <code>%s</code>\n' "$(esc "$BRANCH")"
+            printf '🐧 <b>Linux version:</b> <code>%s</code>\n' "$(esc "$KERNEL_VER")"
+            printf '📆 <b>Build date:</b> <code>%s</code>\n' "$BUILD_DATE"
+            printf '♻️ <b>Latest commit:</b> %s\n' "$(esc "$GIT_COMMIT")"
+            printf '⚙️ <b>Compiler:</b> %s\n\n' "$(esc "$COMPILER")"
+            printf '#AnyakernelOSS #moon #gki510\n\n'
+            printf '📥 <b>Download:</b> <a href="%s">GitHub Release</a>' "$url"
+          )"
+
+          curl --fail --silent --show-error \
+            -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${CHAT_ID}" \
+            -d "parse_mode=HTML" \
+            -d "disable_web_page_preview=true" \
+            --data-urlencode "text=${msg}"

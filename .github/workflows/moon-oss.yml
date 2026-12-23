@@ -9,6 +9,8 @@ jobs:
     env:
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
+      KBUILD_BUILD_USER: builder-dev
+      KBUILD_BUILD_HOST: anyaprjkt
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,7 +85,7 @@ jobs:
           git clone --depth=1 -b moon-oss https://github.com/ip2na/Anykernel3.git ak3
           cp out/arch/arm64/boot/Image ak3/
           cd ak3
-          zip -r9 "../MoonOSS-${rel}.zip" . --exclude '*.git*' --exclude '*.github*'
+          zip -r9 "../AnyaKernel-OSS-${rel}.zip" . --exclude '*.git*' --exclude '*.github*'
 
       - name: Daftar modul
         if: always()
@@ -117,4 +119,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: moon-zip
-          path: MoonOSS-*.zip
+          path: AnyaKernel-OSS-*.zip

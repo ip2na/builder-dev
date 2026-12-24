@@ -9,6 +9,18 @@ on:
         default: moon-u-oss
         type: string
 
+      clang:
+        description: "Clang toolchain (aosp12 matches the stock kernel)"
+        required: true
+        default: aosp12
+        type: choice
+        options:
+          - aosp12
+          - aosp
+          - greenforce
+          - llvm
+          - xclang
+
       publish:
         description: "Publish release and notify Telegram"
         required: true
@@ -26,24 +38,64 @@ env:
   RELEASE_REPO: AnyaKernel/Kernel-Release
   KERNEL_REPO: ip2na/android_kernel_xiaomi_moon
   AK3_BRANCH: moon-oss
-  CLANG_DIR: clang-r416183b
-  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz
-  ZIP_NAME: AnyaKernel-OSS-Moon.zip
+  ZIP_NAME: AnyaKernel-OSS-Moon-Tides.zip
 
 jobs:
   build:
-    name: Build [Redmi 13 moon]
+    name: Build [Redmi 13 moon / POCO M6 tides]
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
     env:
       BRANCH: ${{ inputs.branch }}
+      CLANG_CHOICE: ${{ inputs.clang }}
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
       KBUILD_BUILD_USER: builder-dev
       KBUILD_BUILD_HOST: anyaprjkt
 
     steps:
+      - name: Select toolchain
+        run: |
+          case "$CLANG_CHOICE" in
+            aosp12)
+              url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz"
+              type="dir"
+              ;;
+            aosp)
+              url="https://github.com/ip2na/aosp_clang_mirror/releases/download/clang-r639965-17033917/clang-r639965.tar.gz"
+              type="dir"
+              ;;
+            greenforce)
+              url="https://github.com/greenforce-project/greenforce_clang/releases/download/20261107/gf-clang-24.0.0-20261107.tar.gz"
+              type="dir"
+              ;;
+            llvm)
+              url="https://mirrors.edge.kernel.org/pub/tools/llvm/files/llvm-23.1.8-x86_64.tar.gz"
+              type="flat"
+              ;;
+            xclang)
+              url="https://github.com/Xtra-Manager-Software/XClang-Binaries/releases/download/xclangpolly-thinlto-22.1.2/XClang-22.1.2-Polly.tar.gz"
+              type="dir"
+              ;;
+            *)
+              echo "Unknown clang toolchain: $CLANG_CHOICE" >&2
+              exit 1
+              ;;
+          esac
+
+          if [[ "$CLANG_CHOICE" != "aosp12" ]]; then
+            echo "::warning::$CLANG_CHOICE is not the toolchain of the stock kernel, module vermagic and CRC are untested with it"
+          fi
+
+          name="$(basename "$url" .tar.gz)"
+
+          {
+            echo "CLANG_URL=$url"
+            echo "CLANG_TYPE=$type"
+            echo "CLANG_DIR=$name"
+          } >> "$GITHUB_ENV"
+
       - name: Checkout kernel
         uses: actions/checkout@v4
         with:
@@ -58,6 +110,20 @@ jobs:
             bc bison flex libssl-dev libelf-dev cpio zip kmod \
             gcc-aarch64-linux-gnu
 
+          if [[ "$CLANG_CHOICE" == "xclang" ]]; then
+            libdir="/usr/lib/x86_64-linux-gnu"
+
+            if [[ ! -e "$libdir/libxml2.so.16" ]]; then
+              src="$(find "$libdir" -maxdepth 1 -name 'libxml2.so.2*' -print -quit)"
+              if [[ -z "$src" ]]; then
+                echo "libxml2 runtime not found in $libdir" >&2
+                exit 1
+              fi
+              sudo ln -sf "$src" "$libdir/libxml2.so.16"
+              sudo ldconfig
+            fi
+          fi
+
       - name: Restore clang cache
         id: clang-cache
         uses: actions/cache@v4
@@ -68,11 +134,28 @@ jobs:
       - name: Fetch clang
         if: steps.clang-cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$CLANG_DIR"
-          curl -fL "$CLANG_URL" | tar xz -C "$CLANG_DIR"
+          curl -fL -o clang.tar.gz "$CLANG_URL"
+
+          if [[ "$CLANG_TYPE" == "flat" ]]; then
+            tar -xzf clang.tar.gz
+          else
+            mkdir -p "$CLANG_DIR"
+            tar -xzf clang.tar.gz -C "$CLANG_DIR"
+          fi
+
+          rm -f clang.tar.gz
 
       - name: Export clang path
-        run: echo "$PWD/$CLANG_DIR/bin" >> "$GITHUB_PATH"
+        run: |
+          bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
+
+          if [[ -z "$bin" ]]; then
+            echo "clang binary not found in $CLANG_DIR" >&2
+            exit 1
+          fi
+
+          dirname "$bin" >> "$GITHUB_PATH"
+          echo "CLANG_PATH=$(dirname "$bin")" >> "$GITHUB_ENV"
 
       - name: Build kernel
         run: |
@@ -94,7 +177,7 @@ jobs:
           {
             echo "GIT_COMMIT=$(git -C kernel log -1 --pretty=format:'%s (%an)')"
             echo "KERNEL_VER=$(sed -n 's/.*"\(.*\)".*/\1/p' out/include/generated/utsrelease.h)"
-            echo "COMPILER=$(clang --version | sed -n 1p)"
+            echo "COMPILER=$("$CLANG_PATH/clang" --version | sed -n 1p)"
             echo "BUILD_DATE=$(TZ=Asia/Jakarta date '+%d/%m/%Y %H:%M WIB')"
             echo "MODULES=$(find out kernel/vendor -name '*.ko' | wc -l)"
           } >> "$GITHUB_ENV"
@@ -135,10 +218,11 @@ jobs:
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
 
           {
-            echo "## AnyaKernel-OSS | Redmi 13 (moon)"
+            echo "## AnyaKernel-OSS | Redmi 13 / POCO M6"
             echo
             echo "> Experimental. Uses the stock vendor modules, back up boot and vendor_boot before flashing."
             echo
+            echo "**Device:** Redmi 13 (moon) / POCO M6 (tides)"
             echo "**Branch:** \`$BRANCH\`"
             echo "**Linux version:** \`$KERNEL_VER\`"
             echo "**Build date:** \`$BUILD_DATE\`"
@@ -146,12 +230,12 @@ jobs:
             echo "**Compiler:** $COMPILER"
             echo
             echo "---"
-            echo "#AnyakernelOSS #moon #gki-5.10"
+            echo "#AnyakernelOSS #moon #tides #gki-5.10"
           } > notes.md
 
           gh release create "$RELEASE_TAG" "ak3/$ZIP_NAME" \
             --repo "$RELEASE_REPO" \
-            --title "AnyaKernel-OSS | Redmi 13 (moon) | GKI 5.10 | $BUILD_DATE" \
+            --title "AnyaKernel-OSS | Redmi 13 / POCO M6 | GKI 5.10 | $BUILD_DATE" \
             --notes-file notes.md \
             --latest=false
 
@@ -168,13 +252,14 @@ jobs:
           url="https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG}"
 
           msg="$(
-            printf '<b>AnyaKernel-OSS — Redmi 13 (moon)</b>\n'
+            printf '<b>AnyaKernel-OSS — Redmi 13 / POCO M6</b>\n'
+            printf '📱 <b>Device:</b> moon / tides\n'
             printf '🌱 <b>Branch:</b> <code>%s</code>\n' "$(esc "$BRANCH")"
             printf '🐧 <b>Linux version:</b> <code>%s</code>\n' "$(esc "$KERNEL_VER")"
             printf '📆 <b>Build date:</b> <code>%s</code>\n' "$BUILD_DATE"
             printf '♻️ <b>Latest commit:</b> %s\n' "$(esc "$GIT_COMMIT")"
             printf '⚙️ <b>Compiler:</b> %s\n\n' "$(esc "$COMPILER")"
-            printf '#AnyakernelOSS #moon #gki510\n\n'
+            printf '#AnyakernelOSS #moon #tides #gki510\n\n'
             printf '📥 <b>Download:</b> <a href="%s">GitHub Release</a>' "$url"
           )"
 

@@ -120,7 +120,7 @@ jobs:
           find out kernel/vendor -name '*.ko' -exec basename {} .ko \; | sort -u > dist/built.txt || true
           cp -r logs dist/
           cp ak3/"$ZIP_NAME" dist/ || true
-          find out kernel/vendor -name 'fmradio_drv_*.ko' -exec cp {} dist/ \;
+          find out kernel/vendor \( -name 'fmradio_drv_*.ko' -o -name 'mali_kbase_*.ko' \) -exec cp {} dist/ \;
 
       - uses: actions/upload-artifact@v4
         if: always()

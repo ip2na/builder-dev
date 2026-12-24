@@ -168,7 +168,6 @@ jobs:
           scripts/kconfig/merge_config.sh -m -O ../out \
             arch/arm64/configs/gki_defconfig \
             arch/arm64/configs/moon_gki.fragment
-          scripts/config --file ../out/.config -d LTO_CLANG_FULL -e LTO_CLANG_THIN
           make "${args[@]}" olddefconfig
           make "${args[@]}" -j"$(nproc)" Image.gz modules dtbs 2>&1 | tee ../logs/kernel.log
 

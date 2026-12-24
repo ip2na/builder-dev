@@ -89,9 +89,6 @@ jobs:
           make "${args[@]}" olddefconfig
           make "${args[@]}" -j"$(nproc)" Image.gz modules dtbs 2>&1 | tee ../logs/kernel.log
 
-      - name: Build vendor modules
-        run: kernel/vendor/mediatek/build-modules.sh out logs
-
       - name: Collect build info
         run: |
           {

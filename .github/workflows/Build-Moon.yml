@@ -22,7 +22,7 @@ on:
           - xclang
 
       publish:
-        description: "Publish release and notify Telegram"
+        description: "Publish release and notify Telegram (off: keep the build as an artifact)"
         required: true
         default: true
         type: boolean
@@ -178,7 +178,6 @@ jobs:
             echo "KERNEL_VER=$(sed -n 's/.*"\(.*\)".*/\1/p' out/include/generated/utsrelease.h)"
             echo "COMPILER=$("$CLANG_PATH/clang" --version | sed -n 1p)"
             echo "BUILD_DATE=$(TZ=Asia/Jakarta date '+%d/%m/%Y %H:%M WIB')"
-            echo "MODULES=$(find out kernel/vendor -name '*.ko' | wc -l)"
           } >> "$GITHUB_ENV"
 
       - name: Package zip
@@ -190,23 +189,32 @@ jobs:
           cd ak3
           zip -r9 "$ZIP_NAME" . --exclude '*.git*' --exclude '*.github*'
 
-      - name: Upload build files
-        if: always()
+      - name: Upload build config on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: config-moon
+          path: out/.config
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Collect test build files
+        if: ${{ !inputs.publish }}
         run: |
           mkdir -p dist
-          cp out/Module.symvers out/include/config/kernel.release dist/ || true
-          cp out/.config dist/config || true
-          find out kernel/vendor -name '*.ko' -exec basename {} .ko \; | sort -u > dist/built.txt || true
+          cp out/Module.symvers out/include/config/kernel.release dist/
+          cp out/.config dist/config
+          find out kernel/vendor -name '*.ko' -exec basename {} .ko \; | sort -u > dist/built.txt
           cp -r logs dist/
-          cp ak3/"$ZIP_NAME" dist/ || true
+          cp ak3/"$ZIP_NAME" dist/
           find out kernel/vendor \( -name 'fmradio_drv_*.ko' -o -name 'mali_kbase_*.ko' \) -exec cp {} dist/ \;
 
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Upload test build files
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
         with:
           name: moon-build
           path: dist/
-          include-hidden-files: true
 
       - name: Publish release
         if: inputs.publish
@@ -221,10 +229,10 @@ jobs:
             echo
             echo "> Experimental. Uses the stock vendor modules, back up boot and vendor_boot before flashing."
             echo
-            echo "**Device:** Redmi 13 (moon) / POCO M6 (tides)"
             echo "**Branch:** \`$BRANCH\`"
             echo "**Linux version:** \`$KERNEL_VER\`"
             echo "**Build date:** \`$BUILD_DATE\`"
+            echo "**Device:** Redmi 13 (moon) / POCO M6 (tides)"
             echo "**Latest commit:** $GIT_COMMIT"
             echo "**Compiler:** $COMPILER"
             echo

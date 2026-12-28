@@ -26,7 +26,7 @@ env:
   RELEASE_REPO: AnyaKernel/Kernel-Release
   AK3_BRANCH: moon-oss
   ZIP_NAME: AnyaKernel-OSS-Moon-Tides.zip
-  CLANG_DIR: clang-r416183b
+  CLANG_DIR: clang-r536225
   CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r536225.tar.gz
 
 jobs:

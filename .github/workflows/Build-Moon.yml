@@ -8,8 +8,16 @@ on:
         required: true
         default: moon-u-oss
         type: string
+      clang:
+        description: Toolchain (aosp12 = stock, clang19 = test only)
+        required: true
+        default: aosp12
+        type: choice
+        options:
+          - aosp12
+          - clang19
       publish:
-        description: Publish release and send Telegram notice
+        description: Publish release and send Telegram notice (aosp12 only)
         required: true
         default: false
         type: boolean
@@ -26,8 +34,6 @@ env:
   RELEASE_REPO: AnyaKernel/Kernel-Release
   AK3_BRANCH: moon-oss
   ZIP_NAME: AnyaKernel-OSS-Moon-Tides.zip
-  CLANG_DIR: clang-r416183b
-  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz
 
 jobs:
   build:
@@ -37,12 +43,39 @@ jobs:
 
     env:
       BRANCH: ${{ inputs.branch }}
+      CLANG_CHOICE: ${{ inputs.clang }}
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
       KBUILD_BUILD_USER: builder-dev
       KBUILD_BUILD_HOST: anyaprjkt
 
     steps:
+      - name: Guard release
+        if: inputs.publish && inputs.clang != 'aosp12'
+        run: |
+          echo "::error::publish hanya untuk aosp12, clang19 hanya uji"
+          exit 1
+
+      - name: Select toolchain
+        run: |
+          case "$CLANG_CHOICE" in
+            aosp12)
+              dir="clang-r416183b"
+              url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz"
+              ;;
+            clang19)
+              dir="clang-r536225"
+              url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r536225.tar.gz"
+              echo "::warning::clang-r536225 is test only, module CRC and warnings are untested"
+              ;;
+            *)
+              echo "Unknown toolchain: $CLANG_CHOICE" >&2
+              exit 1
+              ;;
+          esac
+          echo "CLANG_DIR=$dir" >> "$GITHUB_ENV"
+          echo "CLANG_URL=$url" >> "$GITHUB_ENV"
+
       - name: Checkout kernel
         uses: actions/checkout@v4
         with:
@@ -139,7 +172,7 @@ jobs:
         if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
-          name: moon-build
+          name: moon-build-${{ inputs.clang }}
           path: dist/
 
       - name: Publish release

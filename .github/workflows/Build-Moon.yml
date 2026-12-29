@@ -91,17 +91,6 @@ jobs:
           echo "$(dirname "$bin")" >> "$GITHUB_PATH"
           echo "CLANG_PATH=$(dirname "$bin")" >> "$GITHUB_ENV"
 
-      - name: Probe Polly
-        run: |
-          "$CLANG_PATH/clang" --version | head -1
-          if "$CLANG_PATH/clang" -mllvm -help 2>/dev/null | grep -qi 'polly'; then
-            echo "POLLY=1" >> "$GITHUB_ENV"
-            echo "polly: available"
-          else
-            echo "POLLY=0" >> "$GITHUB_ENV"
-            echo "polly: not available"
-          fi
-
       - name: Build kernel
         run: |
           set -eo pipefail
@@ -110,9 +99,6 @@ jobs:
           cd kernel
 
           args=(O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1)
-          if [[ "$POLLY" == "1" ]]; then
-            args+=(KCFLAGS="-mllvm -polly")
-          fi
 
           scripts/kconfig/merge_config.sh -m -O ../out \
             arch/arm64/configs/gki_defconfig \
@@ -175,8 +161,6 @@ jobs:
 
           cat > notes.md <<EOF
           ## AnyaKernel-OSS | Redmi 13 / POCO M6
-
-          > Experimental. Uses the stock vendor modules, back up boot and vendor_boot before flashing.
 
           **Branch:** \`$BRANCH\`
           **Toolchain:** clang-r536225

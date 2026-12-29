@@ -6,9 +6,10 @@ on:
       branch:
         description: Kernel source branch
         required: true
-        default: moon-u-oss
+        default: moon-u-oss-main
         type: choice
         options:
+          - moon-u-oss-main
           - moon-u-oss
           - moon-u-oss-staging
       publish:
@@ -47,9 +48,9 @@ jobs:
 
     steps:
       - name: Guard release
-        if: inputs.publish && inputs.branch != 'moon-u-oss'
+        if: inputs.publish && inputs.branch != 'moon-u-oss-main'
         run: |
-          echo "::error::publish hanya dari moon-u-oss"
+          echo "::error::publish only from moon-u-oss-main"
           exit 1
 
       - name: Checkout kernel
@@ -97,9 +98,7 @@ jobs:
           export TZ="Asia/Jakarta"
           mkdir -p out logs
           cd kernel
-
           args=(O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1)
-
           scripts/kconfig/merge_config.sh -m -O ../out \
             arch/arm64/configs/gki_defconfig \
             arch/arm64/configs/moon_gki.fragment

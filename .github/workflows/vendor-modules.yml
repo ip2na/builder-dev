@@ -1,1 +1,125 @@
-(tempel isi lengkap workflow dari balasan sebelumnya di sini)
+name: Vendor Modules
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_run_id:
+        description: Run ID of the kernel build that produced kernel-out-greenforce
+        required: true
+        type: string
+      area:
+        description: Module area to test
+        required: true
+        default: touchscreen
+        type: choice
+        options:
+          - touchscreen
+          - typec
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KERNEL_REPO: ip2na/android_kernel_xiaomi_moon
+  MODULES_REPO: ip2na/moon-modules
+  CLANG_DIR: gf-clang-24
+  CLANG_URL: https://github.com/greenforce-project/greenforce_clang/releases/download/20261226/gf-clang-24.0.0-20261226.tar.gz
+
+jobs:
+  build:
+    name: Build ${{ inputs.area }} modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Resolve modules ref
+        id: ref
+        run: |
+          case "${{ inputs.area }}" in
+            touchscreen) echo "ref=main" >> "$GITHUB_OUTPUT" ;;
+            typec) echo "ref=typec-import" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Download kernel output
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-out-greenforce
+          path: kernel-out
+          run-id: ${{ inputs.kernel_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read kernel commit
+        run: |
+          sha="$(cat kernel-out/out/kernel.sha)"
+          echo "KERNEL_SHA=$sha" >> "$GITHUB_ENV"
+          echo "kernel commit: $sha"
+
+      - name: Checkout kernel source at build commit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_REPO }}
+          ref: ${{ env.KERNEL_SHA }}
+          path: kernel
+
+      - name: Checkout moon-modules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MODULES_REPO }}
+          ref: ${{ steps.ref.outputs.ref }}
+          path: moon-modules
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev cpio kmod \
+            gcc-aarch64-linux-gnu
+
+      - name: Restore clang cache
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/${{ env.CLANG_DIR }}
+          key: ${{ env.CLANG_DIR }}
+
+      - name: Fetch clang
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$CLANG_DIR"
+          curl -fL -o clang.tar.gz "$CLANG_URL"
+          tar -xzf clang.tar.gz -C "$CLANG_DIR"
+          rm -f clang.tar.gz
+
+      - name: Prepare kernel tree
+        run: |
+          set -eo pipefail
+          bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
+          export PATH="$(dirname "$bin"):$PATH"
+          cp kernel-out/out/.config kernel/.config
+          cp kernel-out/out/Module.symvers kernel/Module.symvers
+          make -C kernel LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make -C kernel LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- prepare
+
+      - name: Build modules
+        run: |
+          set -eo pipefail
+          bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
+          export PATH="$(dirname "$bin"):$PATH"
+          make -C kernel LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            M="$PWD/moon-modules" KBUILD_EXTRA_SYMBOLS="$PWD/kernel-out/out/Module.symvers" modules
+
+      - name: Collect modules
+        run: |
+          mkdir -p dist
+          find moon-modules -name '*.ko' -exec cp {} dist/ \;
+          ls dist | wc -l
+
+      - name: Upload modules
+        uses: actions/upload-artifact@v4
+        with:
+          name: modules-${{ inputs.area }}
+          path: dist/

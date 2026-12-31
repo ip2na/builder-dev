@@ -93,8 +93,8 @@ jobs:
           curl -fL -o clang.tar.gz "$CLANG_URL"
           tar -xzf clang.tar.gz -C "$CLANG_DIR"
           rm -f clang.tar.gz
-
-      - name: Prepare kernel tree
+           
+       - name: Prepare kernel tree 
         run: |
           set -eo pipefail
           bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
@@ -102,6 +102,7 @@ jobs:
           cp kernel-out/out/.config kernel/.config
           cp kernel-out/out/Module.symvers kernel/Module.symvers
           make -C kernel LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make -C kernel LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- prepare
 
       - name: Build modules
         run: |

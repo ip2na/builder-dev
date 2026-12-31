@@ -102,7 +102,6 @@ jobs:
           cp kernel-out/out/.config kernel/.config
           cp kernel-out/out/Module.symvers kernel/Module.symvers
           make -C kernel LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          make -C kernel LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_prepare
 
       - name: Build modules
         run: |

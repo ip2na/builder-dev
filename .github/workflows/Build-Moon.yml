@@ -31,7 +31,7 @@ env:
   AK3_BRANCH: moon-oss
   ZIP_NAME: AnyaKernel-OSS-Moon-Tides.zip
   CLANG_DIR: gf-clang-24
-  CLANG_URL: https://github.com/greenforce-project/greenforce_clang/releases/download/20261226/gf-clang-24.0.0-20261226.tar.gz
+  CLANG_URL: https://github.com/greenforce-project/greenforce_clang/releases/download/20261231/gf-clang-24.0.0-20261231.tar.gz
 
 jobs:
   kernel:

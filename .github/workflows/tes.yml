@@ -93,8 +93,8 @@ jobs:
           curl -fL -o clang.tar.gz "$CLANG_URL"
           tar -xzf clang.tar.gz -C "$CLANG_DIR"
           rm -f clang.tar.gz
-           
-       - name: Prepare kernel tree 
+
+      - name: Prepare kernel tree
         run: |
           set -eo pipefail
           bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"

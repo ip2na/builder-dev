@@ -54,7 +54,7 @@ jobs:
 
       - name: Read kernel commit
         run: |
-          sha="$(cat kernel-out/kernel.sha)"
+          sha="$(cat kernel-out/out/kernel.sha)"
           echo "KERNEL_SHA=$sha" >> "$GITHUB_ENV"
           echo "kernel commit: $sha"
 
@@ -99,8 +99,8 @@ jobs:
           set -eo pipefail
           bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
           export PATH="$(dirname "$bin"):$PATH"
-          make -C moon-modules KERNEL_OUT="$PWD/kernel-out" \
-            KBUILD_EXTRA_SYMBOLS="$PWD/kernel-out/Module.symvers" \
+          make -C moon-modules KERNEL_OUT="$PWD/kernel-out/out" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/kernel-out/out/Module.symvers" \
             LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- all
 
       - name: Collect modules

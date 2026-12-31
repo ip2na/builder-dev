@@ -27,7 +27,6 @@ defaults:
 
 env:
   KERNEL_REPO: ip2na/android_kernel_xiaomi_moon
-  MODULES_REPO: ip2na/moon-modules
   RELEASE_REPO: AnyaKernel/Kernel-Release
   AK3_BRANCH: moon-oss
   ZIP_NAME: AnyaKernel-OSS-Moon-Tides.zip
@@ -115,6 +114,11 @@ jobs:
             echo "BUILD_DATE=$(TZ=Asia/Jakarta date '+%d/%m/%Y %H:%M WIB')"
           } >> "$GITHUB_ENV"
 
+      - name: Record kernel commit
+        run: |
+          git -C kernel rev-parse HEAD > kernel.sha
+          cp kernel.sha out/kernel.sha
+
       - name: Package zip
         env:
           AK3_REPO: ${{ secrets.AK3_REPO }}
@@ -132,10 +136,10 @@ jobs:
             out/Module.symvers
             out/include
             out/.config
-            out/include/config/kernel.release
+            out/kernel.sha
             logs
           include-hidden-files: true
-          retention-days: 3
+          retention-days: 7
 
       - name: Collect test build files
         if: ${{ !inputs.publish }}
@@ -214,53 +218,3 @@ jobs:
             -d "parse_mode=HTML" \
             -d "disable_web_page_preview=true" \
             --data-urlencode "text=${msg}"
-
-  modules:
-    name: Modules [touchscreen]
-    needs: kernel
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    steps:
-      - name: Fetch kernel output
-        uses: actions/download-artifact@v4
-        with:
-          name: kernel-out-greenforce
-          path: kernel-out
-
-      - name: Checkout moon-modules
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.MODULES_REPO }}
-          path: moon-modules
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            bc bison flex libssl-dev libelf-dev cpio kmod \
-            gcc-aarch64-linux-gnu
-
-      - name: Build touchscreen modules
-        env:
-          CLANG_DIR: gf-clang-24
-          CLANG_URL: https://github.com/greenforce-project/greenforce_clang/releases/download/20261226/gf-clang-24.0.0-20261226.tar.gz
-        run: |
-          mkdir -p "$CLANG_DIR"
-          curl -fL -o clang.tar.gz "$CLANG_URL"
-          tar -xzf clang.tar.gz -C "$CLANG_DIR"
-          bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
-          export PATH="$(dirname "$bin"):$PATH"
-          make -C moon-modules KERNEL_OUT="$PWD/kernel-out" LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- all
-
-      - name: Collect touchscreen modules
-        run: |
-          mkdir -p dist
-          find moon-modules/touchscreen -name '*.ko' -exec cp {} dist/ \;
-          ls dist | wc -l
-
-      - name: Upload touchscreen modules
-        uses: actions/upload-artifact@v4
-        with:
-          name: touchscreen-modules-greenforce
-          path: dist/

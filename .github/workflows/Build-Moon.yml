@@ -12,14 +12,6 @@ on:
           - moon-u-oss-main
           - moon-u-oss
           - moon-u-oss-staging
-      clang:
-        description: Toolchain
-        required: true
-        default: clang19
-        type: choice
-        options:
-          - clang19
-          - greenforce
       publish:
         description: Publish release and send Telegram notice
         required: true
@@ -35,19 +27,21 @@ defaults:
 
 env:
   KERNEL_REPO: ip2na/android_kernel_xiaomi_moon
+  MODULES_REPO: ip2na/moon-modules
   RELEASE_REPO: AnyaKernel/Kernel-Release
   AK3_BRANCH: moon-oss
   ZIP_NAME: AnyaKernel-OSS-Moon-Tides.zip
+  CLANG_DIR: gf-clang-24
+  CLANG_URL: https://github.com/greenforce-project/greenforce_clang/releases/download/20261226/gf-clang-24.0.0-20261226.tar.gz
 
 jobs:
-  build:
-    name: Build [Redmi 13 moon / POCO M6 tides]
+  kernel:
+    name: Kernel [moon / tides]
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
     env:
       BRANCH: ${{ inputs.branch }}
-      CLANG_CHOICE: ${{ inputs.clang }}
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
       KBUILD_BUILD_USER: builder-dev
@@ -55,27 +49,10 @@ jobs:
 
     steps:
       - name: Guard release
-        if: inputs.publish && (inputs.branch != 'moon-u-oss-main' || inputs.clang != 'clang19')
+        if: inputs.publish && inputs.branch != 'moon-u-oss-main'
         run: |
-          echo "::error::publish hanya dari moon-u-oss-main dengan clang19"
+          echo "::error::publish hanya dari moon-u-oss-main"
           exit 1
-
-      - name: Select toolchain
-        run: |
-          case "$CLANG_CHOICE" in
-            clang19)
-              dir="clang-r536225"
-              url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r536225.tar.gz"
-              type="dir"
-              ;;
-            greenforce)
-              dir="gf-clang-24"
-              url="https://github.com/greenforce-project/greenforce_clang/releases/download/20261226/gf-clang-24.0.0-20261226.tar.gz"
-              type="dir"
-              ;;
-          esac
-          echo "CLANG_DIR=$dir" >> "$GITHUB_ENV"
-          echo "CLANG_URL=$url" >> "$GITHUB_ENV"
 
       - name: Checkout kernel
         uses: actions/checkout@v4
@@ -116,15 +93,6 @@ jobs:
           echo "$(dirname "$bin")" >> "$GITHUB_PATH"
           echo "CLANG_PATH=$(dirname "$bin")" >> "$GITHUB_ENV"
 
-      - name: Probe Polly
-        run: |
-          "$CLANG_PATH/clang" --version | head -1
-          if "$CLANG_PATH/clang" -mllvm -help 2>/dev/null | grep -qi 'polly'; then
-            echo "POLLY=1" >> "$GITHUB_ENV"
-          else
-            echo "POLLY=0" >> "$GITHUB_ENV"
-          fi
-
       - name: Build kernel
         run: |
           set -eo pipefail
@@ -132,9 +100,6 @@ jobs:
           mkdir -p out logs
           cd kernel
           args=(O="$GITHUB_WORKSPACE/out" LLVM=1 LLVM_IAS=1)
-          if [[ "$POLLY" == "1" ]]; then
-            args+=(KCFLAGS="-mllvm -polly")
-          fi
           scripts/kconfig/merge_config.sh -m -O ../out \
             arch/arm64/configs/gki_defconfig \
             arch/arm64/configs/moon_gki.fragment
@@ -159,14 +124,18 @@ jobs:
           cd ak3
           zip -r9 "$ZIP_NAME" . --exclude '*.git*' --exclude '*.github*'
 
-      - name: Upload config on failure
-        if: failure()
+      - name: Upload kernel output
         uses: actions/upload-artifact@v4
         with:
-          name: config-moon-${{ inputs.clang }}
-          path: out/.config
+          name: kernel-out-greenforce
+          path: |
+            out/Module.symvers
+            out/include
+            out/.config
+            out/include/config/kernel.release
+            logs
           include-hidden-files: true
-          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Collect test build files
         if: ${{ !inputs.publish }}
@@ -177,13 +146,12 @@ jobs:
           find out kernel/vendor -name '*.ko' -exec basename {} .ko \; | sort -u > dist/built.txt
           cp -r logs dist/
           cp ak3/"$ZIP_NAME" dist/
-          find out kernel/vendor \( -name 'fmradio_drv_*.ko' -o -name 'mali_kbase_*.ko' -o -name 'tcpc_class.ko' -o -name 'mtk_ppm_v3.ko' \) -exec cp {} dist/ \;
 
       - name: Upload test build files
         if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
-          name: moon-build-${{ inputs.clang }}
+          name: moon-build-greenforce
           path: dist/
 
       - name: Publish release
@@ -198,7 +166,7 @@ jobs:
           ## AnyaKernel-OSS | Redmi 13 / POCO M6
 
           **Branch:** \`$BRANCH\`
-          **Toolchain:** \`$CLANG_CHOICE\`
+          **Toolchain:** greenforce clang 24
           **Linux version:** \`$KERNEL_VER\`
           **Build date:** \`$BUILD_DATE\`
           **Device:** Redmi 13 (moon) / POCO M6 (tides)
@@ -231,7 +199,7 @@ jobs:
             printf '<b>AnyaKernel-OSS — Redmi 13 / POCO M6</b>\n'
             printf '📱 <b>Device:</b> moon / tides\n'
             printf '🌱 <b>Branch:</b> <code>%s</code>\n' "$(esc "$BRANCH")"
-            printf '🛠 <b>Toolchain:</b> <code>%s</code>\n' "$(esc "$CLANG_CHOICE")"
+            printf '🛠 <b>Toolchain:</b> greenforce clang 24\n'
             printf '🐧 <b>Linux version:</b> <code>%s</code>\n' "$(esc "$KERNEL_VER")"
             printf '📆 <b>Build date:</b> <code>%s</code>\n' "$BUILD_DATE"
             printf '♻️ <b>Latest commit:</b> %s\n' "$(esc "$GIT_COMMIT")"
@@ -246,3 +214,53 @@ jobs:
             -d "parse_mode=HTML" \
             -d "disable_web_page_preview=true" \
             --data-urlencode "text=${msg}"
+
+  modules:
+    name: Modules [touchscreen]
+    needs: kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Fetch kernel output
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-out-greenforce
+          path: kernel-out
+
+      - name: Checkout moon-modules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MODULES_REPO }}
+          path: moon-modules
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev cpio kmod \
+            gcc-aarch64-linux-gnu
+
+      - name: Build touchscreen modules
+        env:
+          CLANG_DIR: gf-clang-24
+          CLANG_URL: https://github.com/greenforce-project/greenforce_clang/releases/download/20261226/gf-clang-24.0.0-20261226.tar.gz
+        run: |
+          mkdir -p "$CLANG_DIR"
+          curl -fL -o clang.tar.gz "$CLANG_URL"
+          tar -xzf clang.tar.gz -C "$CLANG_DIR"
+          bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
+          export PATH="$(dirname "$bin"):$PATH"
+          make -C moon-modules KERNEL_OUT="$PWD/kernel-out" LLVM=1 LLVM_IAS=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- all
+
+      - name: Collect touchscreen modules
+        run: |
+          mkdir -p dist
+          find moon-modules/touchscreen -name '*.ko' -exec cp {} dist/ \;
+          ls dist | wc -l
+
+      - name: Upload touchscreen modules
+        uses: actions/upload-artifact@v4
+        with:
+          name: touchscreen-modules-greenforce
+          path: dist/

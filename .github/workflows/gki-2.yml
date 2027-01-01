@@ -1,0 +1,256 @@
+name: Build GKI-5.10 AnyaKernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Kernel source branch"
+        required: true
+        default: staging
+        type: choice
+        options:
+          - main
+          - staging
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RELEASE_REPO: AnyaKernel/Kernel-Release
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    env:
+      BRANCH: ${{ inputs.branch }}
+
+    steps:
+      - name: Resolve variables
+        run: |
+          if [[ "$BRANCH" == "staging" ]]; then
+            IS_STAGING=true
+            ZIP_NAME="Kernel-Staging.zip"
+            RELEASE_TAG="AnyaKernel-GKI-5.10-Staging-${GITHUB_RUN_ID}"
+            TG_TAGS="#Anyakernel #staging #gki510"
+            RELEASE_TAGS="#Anyakernel #staging #gki-5.10"
+          else
+            IS_STAGING=false
+            ZIP_NAME="Kernel.zip"
+            RELEASE_TAG="AnyaKernel-GKI-5.10-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ID}"
+            TG_TAGS="#Anyakernel #update #gki510"
+            RELEASE_TAGS="#Anyakernel #gki-5.10"
+          fi
+
+          {
+            echo "IS_STAGING=$IS_STAGING"
+            echo "ZIP_NAME=$ZIP_NAME"
+            echo "RELEASE_TAG=$RELEASE_TAG"
+            echo "TG_TAGS=$TG_TAGS"
+            echo "RELEASE_TAGS=$RELEASE_TAGS"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc
+          sudo apt-get clean
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            git curl wget bc bison flex \
+            libssl-dev libelf-dev zip cpio
+
+      - name: Resolve latest clang
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="$(gh api repos/greenforce-project/greenforce_clang/releases/latest \
+            --jq '[.assets[] | select(.name | test("^gf-clang-.*\\.tar\\.gz$"))][0].browser_download_url // empty')"
+
+          if [[ -z "$url" ]]; then
+            echo "gf-clang asset not found in latest release" >&2
+            exit 1
+          fi
+
+          {
+            echo "CLANG_URL=$url"
+            echo "CLANG_DIR=$(basename "$url" .tar.gz)"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore clang cache
+        id: clang-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/${{ env.CLANG_DIR }}
+          key: ${{ env.CLANG_DIR }}
+
+      - name: Fetch clang
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 3 -o clang.tar.gz "$CLANG_URL"
+          mkdir -p "$CLANG_DIR"
+          tar -xzf clang.tar.gz -C "$CLANG_DIR"
+          rm -f clang.tar.gz
+
+      - name: Save clang cache
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/${{ env.CLANG_DIR }}
+          key: ${{ env.CLANG_DIR }}
+
+      - name: Export clang path
+        run: |
+          bin="$(find "$PWD/$CLANG_DIR" \( -type f -o -type l \) -name clang -path '*/bin/*' -print -quit)"
+
+          if [[ -z "$bin" ]]; then
+            echo "clang binary not found in $CLANG_DIR" >&2
+            exit 1
+          fi
+
+          echo "CLANG_PATH=$(dirname "$bin")" >> "$GITHUB_ENV"
+
+      - name: Clone kernel
+        env:
+          KERNEL_SOURCE: ${{ secrets.KERNEL_SOURCE }}
+        run: git clone --branch "$BRANCH" --depth=1 "$KERNEL_SOURCE" kernel
+
+      - name: Apply defconfig
+        env:
+          CONFIG_LINES: ${{ secrets.CONFIG_LINES_VANILLA }}
+        run: printf '%s\n' "$CONFIG_LINES" >> kernel/arch/arm64/configs/gki_defconfig
+
+      - name: Build
+        run: |
+          export TZ="Asia/Jakarta"
+          export PATH="$CLANG_PATH:$PATH"
+          export KBUILD_BUILD_USER="builder-dev"
+          export KBUILD_BUILD_HOST="anyaprjkt"
+
+          args=(
+            ARCH=arm64
+            LLVM=1
+            LLVM_IAS=1
+            O=out
+            CROSS_COMPILE=aarch64-linux-gnu-
+          )
+
+          cd kernel
+          make "${args[@]}" gki_defconfig
+          make "${args[@]}" -j"$(nproc --all)" Image
+
+      - name: Collect build info
+        run: |
+          {
+            echo "GIT_BRANCH=$(git -C kernel rev-parse --abbrev-ref HEAD)"
+            echo "GIT_COMMIT=$(git -C kernel log -1 --pretty=format:'%s (%an)')"
+            echo "KERNEL_VER=$(sed -n 's/.*"\(.*\)".*/\1/p' kernel/out/include/generated/utsrelease.h)"
+            echo "COMPILER=$("$CLANG_PATH/clang" --version | sed -n 1p)"
+            echo "BUILD_DATE=$(TZ=Asia/Jakarta date '+%d/%m/%Y %H:%M WIB')"
+          } >> "$GITHUB_ENV"
+
+      - name: Package zip
+        env:
+          AK3_REPO: ${{ secrets.AK3_REPO }}
+        run: |
+          git clone --depth=1 -b gki-2.0 "$AK3_REPO" ak3
+          cp kernel/out/arch/arm64/boot/Image ak3/
+          cd ak3
+          zip -r9 "$ZIP_NAME" . --exclude '*.git*' --exclude '*.github*'
+
+      - name: Upload build config on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-config
+          path: kernel/out/.config
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          {
+            if [[ "$IS_STAGING" == "true" ]]; then
+              echo "## Staging build: Anya Kernel"
+              echo
+              echo "> Built from the staging branch. Not intended for daily use."
+              echo
+            else
+              echo "## Anya Kernel"
+              echo
+            fi
+
+            echo "**Branch:** \`$GIT_BRANCH\`"
+            echo "**Linux version:** \`$KERNEL_VER\`"
+            echo "**Build date:** \`$BUILD_DATE\`"
+            echo "**Latest commit:** $GIT_COMMIT"
+            echo "**Compiler:** $COMPILER"
+            echo
+            echo "---"
+            echo "$RELEASE_TAGS"
+          } > notes.md
+
+          if [[ "$IS_STAGING" == "true" ]]; then
+            title="[STAGING] Anya Kernel | GKI 5.10 | $BUILD_DATE"
+            flag="--prerelease"
+          else
+            title="Anya Kernel | GKI 5.10 | $BUILD_DATE"
+            flag="--latest"
+          fi
+
+          if gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "ak3/$ZIP_NAME" \
+              --repo "$RELEASE_REPO" --clobber
+          else
+            gh release create "$RELEASE_TAG" "ak3/$ZIP_NAME" \
+              --repo "$RELEASE_REPO" \
+              --title "$title" \
+              --notes-file notes.md \
+              "$flag"
+          fi
+
+      - name: Notify Telegram
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          esc() {
+            printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+          }
+
+          url="https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG}"
+
+          msg="$(
+            if [[ "$IS_STAGING" == "true" ]]; then
+              printf '⚠️ <b>[STAGING BUILD]</b>\n\n'
+            fi
+
+            printf '<b>Anya Kernel</b>\n'
+            printf '🌱 <b>Branch:</b> <code>%s</code>\n' "$(esc "$GIT_BRANCH")"
+            printf '🐧 <b>Linux version:</b> <code>%s</code>\n' "$(esc "$KERNEL_VER")"
+            printf '📆 <b>Build date:</b> <code>%s</code>\n' "$BUILD_DATE"
+            printf '♻️ <b>Latest commit:</b> %s\n' "$(esc "$GIT_COMMIT")"
+            printf '⚙️ <b>Compiler:</b> %s\n\n' "$(esc "$COMPILER")"
+            printf '%s\n\n' "$TG_TAGS"
+            printf '📥 <b>Download:</b> <a href="%s">GitHub Release</a>' "$url"
+          )"
+
+          curl --fail --silent --show-error \
+            -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${CHAT_ID}" \
+            -d "parse_mode=HTML" \
+            -d "disable_web_page_preview=true" \
+            --data-urlencode "text=${msg}"

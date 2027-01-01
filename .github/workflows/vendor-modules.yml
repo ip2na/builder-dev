@@ -10,14 +10,8 @@ on:
       area:
         description: Module area to test
         required: true
-        default: touchscreen
-        type: choice
-        options:
-          - touchscreen
-          - typec
-          - charger
-          - sensors
-          - lens
+        default: camera
+        type: string
 
 permissions:
   contents: read
@@ -42,13 +36,7 @@ jobs:
       - name: Resolve modules ref
         id: ref
         run: |
-          case "${{ inputs.area }}" in
-            touchscreen) echo "ref=main" >> "$GITHUB_OUTPUT" ;;
-            charger) echo "ref=charger-import" >> "$GITHUB_OUTPUT" ;;
-            sensors) echo "ref=sensors-import" >> "$GITHUB_OUTPUT" ;;
-            lens) echo "ref=lens-import" >> "$GITHUB_OUTPUT" ;;
-            typec) echo "ref=typec-import" >> "$GITHUB_OUTPUT" ;;
-          esac
+          echo "ref=${{ inputs.area }}-import" >> "$GITHUB_OUTPUT"
 
       - name: Download kernel output
         uses: actions/download-artifact@v4

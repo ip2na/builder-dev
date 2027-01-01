@@ -15,6 +15,7 @@ on:
         options:
           - touchscreen
           - typec
+          - charger
 
 permissions:
   contents: read
@@ -41,6 +42,7 @@ jobs:
         run: |
           case "${{ inputs.area }}" in
             touchscreen) echo "ref=main" >> "$GITHUB_OUTPUT" ;;
+            charger) echo "ref=charger-import" >> "$GITHUB_OUTPUT" ;;
             typec) echo "ref=typec-import" >> "$GITHUB_OUTPUT" ;;
           esac
 

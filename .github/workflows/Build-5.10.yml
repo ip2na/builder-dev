@@ -148,7 +148,7 @@ jobs:
         run: |
           case "$CLANG_CHOICE" in
             greenforce)
-              url="https://github.com/greenforce-project/greenforce_clang/releases/download/20261107/gf-clang-24.0.0-20261107.tar.gz"
+              url="https://github.com/greenforce-project/greenforce_clang/releases/download/20261231/gf-clang-24.0.0-20261231.tar.gz"
               type="dir"
               ;;
             llvm)
